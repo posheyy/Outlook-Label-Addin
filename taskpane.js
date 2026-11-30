@@ -12,7 +12,8 @@
   var API_KEY_HEADER = 'X-Api-Key';
   var SETTINGS_URL = 'mailLabels.url';
   var SETTINGS_KEY = 'mailLabels.apiKey';
-  var SETTINGS_PENDING = 'mailLabels.codeSentAt';   // Zeitpunkt des letzten Code-Versands (überlebt Mailwechsel)
+  var SETTINGS_PENDING = 'mailLabels.codeSentAt';
+  var SETTINGS_APPLY = 'mailLabels.applyOnTest';     // Beim Testen Label direkt an die Mail setzen   // Zeitpunkt des letzten Code-Versands (überlebt Mailwechsel)
   var CODE_VALID_MS = 15 * 60 * 1000;
   var CODE_SUBJECT_RE = /Best(?:ä|ae)tigungscode\s+([A-Z0-9]{6})\b/i;
 
@@ -187,6 +188,47 @@
     });
   }
 
+  // ---------- Kategorien an der geöffneten Mail ----------
+  function applyOnTest() { return getSetting(SETTINGS_APPLY) === true; }
+
+  function renderTestInfo() {
+    $('testInfo').textContent = applyOnTest()
+      ? 'Klassifiziert die geöffnete Mail mit deinen Labels und setzt das Label direkt als Kategorie (umschaltbar unter ⚙).'
+      : 'Klassifiziert die geöffnete Mail mit deinen aktuellen Labels. Es werden keine Kategorien gesetzt.';
+  }
+
+  function itemCategories(item, method, list) {
+    return new Promise(function (resolve, reject) {
+      if (!item || !item.categories) return reject(new Error('Kategorien werden von diesem Outlook nicht unterstützt.'));
+      var cb = function (r) {
+        if (r.status === Office.AsyncResultStatus.Succeeded) resolve(r.value);
+        else reject(new Error((r.error && r.error.message) || 'Kategorie konnte nicht gesetzt werden.'));
+      };
+      if (method === 'get') item.categories.getAsync(cb);
+      else item.categories[method + 'Async'](list, cb);
+    });
+  }
+
+  // Setzt Label (+ Prüfen bei Unsicherheit) + AI-klassifiziert; entfernt vorher andere Mail-Labels-Kategorien dieser Mail.
+  function applyLabelToItem(item, tag, confidence) {
+    var label = state.labels.filter(function (l) { return l.name === tag; })[0];
+    var wanted = [tag];
+    if (confidence < 0.6) wanted.push('Prüfen');
+    wanted.push('AI-klassifiziert');
+    var ours = state.labels.map(function (l) { return l.name; }).concat(RESERVED_NAMES());
+    return ensureCategories([{ name: tag, farbe: label ? label.farbe : 'Preset13' }].concat(SYSTEM_CATEGORIES))
+      .then(function () { return itemCategories(item, 'get'); })
+      .then(function (current) {
+        var names = (current || []).map(function (c) { return c.displayName; });
+        var remove = names.filter(function (n) { return ours.indexOf(n) !== -1 && wanted.indexOf(n) === -1; });
+        var add = wanted.filter(function (n) { return names.indexOf(n) === -1; });
+        var p = remove.length ? itemCategories(item, 'remove', remove) : Promise.resolve();
+        return p.then(function () { return add.length ? itemCategories(item, 'add', add) : null; })
+          .then(function () { return wanted; });
+      });
+  }
+  function RESERVED_NAMES() { return SYSTEM_CATEGORIES.map(function (c) { return c.name; }); }
+
   // ---------- Views ----------
   var VIEWS = ['list', 'form', 'connect', 'settings', 'info'];
   function showView(name) {
@@ -201,6 +243,7 @@
       renderConnect(false);
     }
     if (name === 'settings') {
+      $('applyToggle').checked = applyOnTest();
       $('setMailbox').textContent = state.mailbox;
       $('setUrlShow').textContent = apiUrl();
     }
@@ -534,6 +577,17 @@
       if (conf < 60) box.appendChild(el('div', { class: 'warn small', text: 'Unsicher – würde zusätzlich „Prüfen“ bekommen.' }));
       box.appendChild(el('div', { class: 'muted small', text: r.reason || '' }));
       box.appendChild(el('div', { class: 'muted small', text: 'KI-gestützt, kann falsch sein.' }));
+      if (applyOnTest() && r.tag) {
+        var applied = el('div', { class: 'small applied', text: 'Setze Kategorie …' });
+        box.appendChild(applied);
+        return applyLabelToItem(item, r.tag, r.confidence || 0).then(function (cats) {
+          applied.className = 'small applied ok';
+          applied.textContent = '✓ In Outlook gesetzt: ' + cats.join(', ');
+        }, function (e) {
+          applied.className = 'small applied err';
+          applied.textContent = '✗ Kategorie nicht gesetzt: ' + e.message;
+        });
+      }
     }).catch(function (e) {
       box.textContent = '';
       showStatus(e.message, 'error', true);
@@ -557,6 +611,16 @@
       var renamed = state.editing && $('fName').value.trim() !== state.editing.name;
       $('renameNote').classList.toggle('hidden', !renamed);
     });
+
+    $('applyToggle').addEventListener('change', function () {
+      var on = $('applyToggle').checked;
+      var o = {}; o[SETTINGS_APPLY] = on;
+      persist(o).then(function () {
+        renderTestInfo();
+        showStatus(on ? 'Beim Testen wird das Label jetzt direkt gesetzt.' : 'Beim Testen wird nichts mehr gesetzt.', 'ok');
+      }).catch(function (e) { $('applyToggle').checked = !on; showStatus(e.message, 'error', true); });
+    });
+    renderTestInfo();
 
     $('btnSendCode').addEventListener('click', sendCode);
     $('btnResend').addEventListener('click', sendCode);

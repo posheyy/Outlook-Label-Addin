@@ -172,3 +172,7 @@ details.hint p { margin: 6px 0 0; }
 .labels .actions .iconbtn svg { width: 18px; height: 18px; flex: none; }
 .labels .actions .iconbtn:hover { border-color: var(--border); }
 .labels .actions .iconbtn.danger:hover { border-color: #e3a1a7; }
+#testResult .applied { margin-top: 6px; font-weight: 600; }
+#testResult .applied.ok { color: var(--ok-fg); }
+#testResult .applied.err { color: var(--err-fg); }
+#viewSettings .card.auto { margin-bottom: 8px; }

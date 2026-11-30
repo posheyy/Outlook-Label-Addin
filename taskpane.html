@@ -55,6 +55,15 @@
 
   <!-- Verbindung / Einstellungen -->
   <section id="viewSettings" class="hidden">
+    <h2>Einstellungen</h2>
+    <div class="card auto">
+      <label class="switch">
+        <input id="applyToggle" type="checkbox">
+        <span class="slider" aria-hidden="true"></span>
+        <span class="switch-label">Beim Testen Label direkt setzen</span>
+      </label>
+      <div class="muted small" style="margin-top:6px">„Jetzt testen“ setzt das Ergebnis sofort als Kategorie an die geöffnete Mail. Ein früher gesetztes Label dieser Mail wird dabei ersetzt.</div>
+    </div>
     <h2>Verbindung</h2>
     <dl class="kv">
       <dt>Postfach</dt><dd id="setMailbox">–</dd>
@@ -93,7 +102,7 @@
     <ul class="small">
       <li>Auto-Labeling gilt nur für Mails, die <b>nach dem Einschalten</b> eingehen.</li>
       <li>Umbenennen oder Löschen eines Labels ändert keine bereits getaggten Mails.</li>
-      <li>„An dieser Mail testen“ setzt keine Kategorie, es zeigt nur das Ergebnis.</li>
+      <li>„An dieser Mail testen“ zeigt nur das Ergebnis. Unter ⚙ kannst du einstellen, dass das Label dabei direkt an die Mail gesetzt wird.</li>
       <li>Das Ergebnis ist KI-gestützt und kann falsch sein.</li>
       <li>Verarbeitet werden Absender, Betreff und die ersten 3.000 Zeichen des Mailtexts, ohne Anhänge.</li>
     </ul>
@@ -119,7 +128,7 @@
 
     <div id="testBox" class="card">
       <h2>An dieser Mail testen</h2>
-      <p class="muted small">Klassifiziert die geöffnete Mail mit deinen aktuellen Labels. Es werden keine Kategorien gesetzt.</p>
+      <p id="testInfo" class="muted small">Klassifiziert die geöffnete Mail mit deinen aktuellen Labels. Es werden keine Kategorien gesetzt.</p>
       <button id="btnTest">Jetzt testen</button>
       <div id="testResult" class="hidden"></div>
     </div>
