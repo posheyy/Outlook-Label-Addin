@@ -1,7 +1,9 @@
-/* Mail-Labels – Outlook-Taskpane
- * Oberfläche für die Label-Konfiguration. Die gesamte Automatisierung läuft in n8n:
- *   - Workflow "Mail-Labels API (Outlook-Add-in)"   → Labels lesen/anlegen/ändern/löschen, Testklassifizierung
- *   - Workflow "Mail-Klassifizierung PoC"           → klassifiziert Mails und setzt Outlook-Kategorien
+/* Mail-Labels – Outlook-Taskpane (v2, mehrnutzerfähig)
+ * Oberfläche für Label-Konfiguration und Auto-Labeling. Die Automatisierung läuft in n8n:
+ *   - "Mail-Labels API v2 (Mehrnutzer)"         → Registrierung, Labels, Test, Schalter
+ *   - "Mail-Klassifizierung zentral" / "PoC"      → labelt neue Mails, wenn der Schalter an ist
+ * Anmeldung: Bestätigungscode per Mail → persönlicher API-Key (nur in diesem Postfach gespeichert).
+ * Die Mailbox ermittelt der Server aus dem Key; sie wird nicht vom Client übernommen.
  */
 (function () {
   'use strict';
@@ -11,7 +13,6 @@
   var SETTINGS_URL = 'mailLabels.url';
   var SETTINGS_KEY = 'mailLabels.apiKey';
 
-  // Outlook-Farbpresets (Office.MailboxEnums.CategoryColor)
   var COLORS = [
     { id: 'Preset0', name: 'Rot', hex: '#e74856' },
     { id: 'Preset1', name: 'Orange', hex: '#ff8c00' },
@@ -40,7 +41,6 @@
     { id: 'Preset24', name: 'Dunkelcranberry', hex: '#9c2c64' }
   ];
 
-  // Systemlabels: werden vom n8n-Workflow vergeben, im Add-in nicht editierbar
   var SYSTEM_CATEGORIES = [
     { name: 'Sonstiges', farbe: 'Preset13' },
     { name: 'Prüfen', farbe: 'Preset3' },
@@ -48,7 +48,7 @@
   ];
   var RESERVED = SYSTEM_CATEGORIES.map(function (c) { return c.name.toLowerCase(); });
 
-  var state = { labels: [], editing: null, mailbox: '', confirmDeleteId: null };
+  var state = { labels: [], editing: null, mailbox: '', confirmDeleteId: null, openIds: {}, auto: { on: false, seit: '' }, lastView: 'list' };
 
   function $(id) { return document.getElementById(id); }
 
@@ -69,6 +69,14 @@
     return c ? c.hex : '#cccccc';
   }
 
+  function fmtDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ', ' +
+      d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+  }
+
   // ---------- Status ----------
   var statusTimer = null;
   function showStatus(msg, type, sticky) {
@@ -76,16 +84,18 @@
     s.textContent = msg;
     s.className = 'status ' + (type || 'info');
     clearTimeout(statusTimer);
-    if (!sticky) statusTimer = setTimeout(function () { s.className = 'status hidden'; }, 4000);
+    if (!sticky) statusTimer = setTimeout(function () { s.className = 'status hidden'; }, 4500);
   }
   function hideStatus() { $('status').className = 'status hidden'; }
 
   // ---------- Einstellungen (pro Postfach, roamt mit) ----------
   function getSetting(k) { return Office.context.roamingSettings.get(k); }
-  function saveSettings(url, key) {
+  function persist(values) {
     return new Promise(function (resolve, reject) {
-      Office.context.roamingSettings.set(SETTINGS_URL, url);
-      Office.context.roamingSettings.set(SETTINGS_KEY, key);
+      Object.keys(values).forEach(function (k) {
+        if (values[k] === null) Office.context.roamingSettings.remove(k);
+        else Office.context.roamingSettings.set(k, values[k]);
+      });
       Office.context.roamingSettings.saveAsync(function (r) {
         if (r.status === Office.AsyncResultStatus.Succeeded) resolve();
         else reject(new Error(r.error && r.error.message));
@@ -96,21 +106,21 @@
   function apiKey() { return getSetting(SETTINGS_KEY) || ''; }
 
   // ---------- API zu n8n ----------
-  function api(action, payload) {
-    if (!apiKey()) {
-      showView('settings');
-      return Promise.reject(new Error('Bitte zuerst den API-Key hinterlegen.'));
-    }
+  function request(action, payload, withKey) {
     var headers = { 'Content-Type': 'application/json' };
-    headers[API_KEY_HEADER] = apiKey();
-    var body = Object.assign({ action: action, mailbox: state.mailbox }, payload || {});
+    if (withKey) headers[API_KEY_HEADER] = apiKey();
+    var body = Object.assign({ action: action }, payload || {});
     return fetch(apiUrl(), { method: 'POST', headers: headers, body: JSON.stringify(body) })
       .then(function (res) {
         return res.text().then(function (txt) {
           var data = null;
           try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
-          if (res.status === 401 || res.status === 403) throw new Error('API-Key abgelehnt (' + res.status + ').');
           if (res.status === 404) throw new Error('Webhook nicht gefunden – ist der n8n-Workflow aktiv?');
+          if (res.status === 401 && withKey) {
+            var err = new Error((data && data.error) || 'Schlüssel ungültig. Bitte neu verbinden.');
+            err.auth = true;
+            throw err;
+          }
           if (!res.ok || !data || data.ok === false) {
             throw new Error((data && data.error) || ('Fehler ' + res.status + ' von n8n.'));
           }
@@ -119,6 +129,22 @@
       }, function () {
         throw new Error('n8n nicht erreichbar (Netzwerk oder CORS).');
       });
+  }
+
+  function api(action, payload) {
+    if (!apiKey()) {
+      showView('connect');
+      return Promise.reject(new Error('Bitte zuerst verbinden.'));
+    }
+    return request(action, payload, true).catch(function (e) {
+      if (e.auth) {
+        var o = {};
+        o[SETTINGS_KEY] = null;
+        persist(o).catch(function () {});
+        showView('connect');
+      }
+      throw e;
+    });
   }
 
   // ---------- Outlook-Kategorien (Master-Liste) ----------
@@ -146,18 +172,80 @@
   }
 
   // ---------- Views ----------
+  var VIEWS = ['list', 'form', 'connect', 'settings', 'info'];
   function showView(name) {
-    $('viewList').classList.toggle('hidden', name !== 'list');
-    $('viewForm').classList.toggle('hidden', name !== 'form');
-    $('viewSettings').classList.toggle('hidden', name !== 'settings');
-    if (name === 'settings') {
+    VIEWS.forEach(function (v) {
+      var id = 'view' + v.charAt(0).toUpperCase() + v.slice(1);
+      $(id).classList.toggle('hidden', v !== name);
+    });
+    if (name === 'list' || name === 'form') state.lastView = name;
+    if (name === 'connect') {
+      $('regMailbox').value = state.mailbox;
       $('setUrl').value = apiUrl();
-      $('setKey').value = apiKey();
     }
+    if (name === 'settings') {
+      $('setMailbox').textContent = state.mailbox;
+      $('setUrlShow').textContent = apiUrl();
+    }
+    $('btnSettings').disabled = !apiKey();
   }
 
-  // ---------- Liste ----------
-  // keepStatus: true nach Speichern/Löschen, damit die Erfolgsmeldung stehen bleibt
+  // ---------- Verbinden ----------
+  function sendCode() {
+    var url = $('setUrl').value.trim();
+    var p = url && url !== apiUrl() ? persist((function () { var o = {}; o[SETTINGS_URL] = url; return o; })()) : Promise.resolve();
+    $('btnSendCode').disabled = true;
+    $('btnResend').disabled = true;
+    p.then(function () {
+      return request('register', { mailbox: state.mailbox }, false);
+    }).then(function (data) {
+      $('stepSend').classList.add('hidden');
+      $('stepVerify').classList.remove('hidden');
+      $('regCode').value = '';
+      $('regCode').focus();
+      showStatus(data.message || 'Code gesendet. Bitte Posteingang prüfen.', 'ok', true);
+    }).catch(function (e) {
+      showStatus(e.message, 'error', true);
+    }).then(function () {
+      $('btnSendCode').disabled = false;
+      $('btnResend').disabled = false;
+    });
+  }
+
+  function verifyCode() {
+    var code = $('regCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 6) return showStatus('Der Code hat 6 Zeichen.', 'error');
+    $('btnVerify').disabled = true;
+    request('verify', { mailbox: state.mailbox, code: code }, false).then(function (data) {
+      var o = {};
+      o[SETTINGS_KEY] = data.api_key;
+      return persist(o);
+    }).then(function () {
+      showStatus('Verbunden. Willkommen!', 'ok');
+      $('stepVerify').classList.add('hidden');
+      $('stepSend').classList.remove('hidden');
+      showView('list');
+      return loadAll();
+    }).catch(function (e) {
+      showStatus(e.message, 'error', true);
+    }).then(function () { $('btnVerify').disabled = false; });
+  }
+
+  function logout() {
+    var o = {};
+    o[SETTINGS_KEY] = null;
+    persist(o).then(function () {
+      state.labels = [];
+      showStatus('Abgemeldet. Der Schlüssel ist von diesem Postfach entfernt.', 'info');
+      showView('connect');
+    });
+  }
+
+  // ---------- Laden ----------
+  function loadAll(keepStatus) {
+    return Promise.all([loadLabels(keepStatus), loadSettings()]);
+  }
+
   function loadLabels(keepStatus) {
     if (!keepStatus) showStatus('Lade Labels …', 'info', true);
     return api('list').then(function (data) {
@@ -168,9 +256,38 @@
     }).catch(function (e) { showStatus(e.message, 'error', true); });
   }
 
+  function loadSettings() {
+    return api('get_settings').then(function (data) {
+      state.auto = { on: data.auto_label === true, seit: data.auto_label_seit || '' };
+      renderAuto();
+    }).catch(function () { /* Fehler zeigt bereits loadLabels */ });
+  }
+
+  // ---------- Auto-Labeling-Schalter ----------
+  function renderAuto() {
+    $('autoToggle').checked = state.auto.on;
+    $('autoState').textContent = state.auto.on
+      ? 'An seit ' + fmtDate(state.auto.seit) + '. Neue Mails werden alle 2 Minuten gelabelt.'
+      : 'Aus. Neue Mails werden nicht automatisch gelabelt.';
+  }
+
+  function toggleAuto() {
+    var want = $('autoToggle').checked;
+    $('autoToggle').disabled = true;
+    api('set_settings', { auto_label: want }).then(function (data) {
+      state.auto = { on: data.auto_label === true, seit: data.auto_label_seit || '' };
+      renderAuto();
+      showStatus(want ? 'Auto-Labeling ist an.' : 'Auto-Labeling ist aus.', 'ok');
+    }).catch(function (e) {
+      $('autoToggle').checked = !want;
+      showStatus(e.message, 'error', true);
+    }).then(function () { $('autoToggle').disabled = false; });
+  }
+
+  // ---------- Liste ----------
   function descriptionWarning(l) {
     var len = (l.beschreibung || '').trim().length;
-    if (len === 0) return 'Keine Beschreibung – Mistral entscheidet nur nach dem Namen.';
+    if (len === 0) return 'Keine Beschreibung – das Modell entscheidet nur nach dem Namen.';
     if (len < 40) return 'Sehr kurze Beschreibung – Abgrenzung ergänzen.';
     return '';
   }
@@ -184,13 +301,29 @@
     }
     state.labels.forEach(function (l) {
       var warn = descriptionWarning(l);
+      var hasPrompt = !!(l.beschreibung || l.beispiele);
+      var details = null;
+      if (hasPrompt) {
+        details = el('details', { class: 'prompt' }, [
+          el('summary', { text: 'Beschreibung anzeigen' }),
+          l.beschreibung ? el('div', { class: 'desc', text: l.beschreibung }) : null,
+          l.beispiele ? el('div', { class: 'ex' }, [el('b', { text: 'Beispiele: ' }), document.createTextNode(l.beispiele)]) : null
+        ]);
+        if (state.openIds[l.id]) details.setAttribute('open', '');
+        details.addEventListener('toggle', function () {
+          state.openIds[l.id] = details.open;
+          details.querySelector('summary').textContent = details.open ? 'Beschreibung ausblenden' : 'Beschreibung anzeigen';
+        });
+        if (state.openIds[l.id]) details.querySelector('summary').textContent = 'Beschreibung ausblenden';
+      }
+
       var li = el('li', { class: l.aktiv ? '' : 'inactive' }, [
         el('div', { class: 'head' }, [
           el('span', { class: 'dot', style: 'background:' + colorHex(l.farbe) }),
           el('span', { class: 'name', text: l.name }),
           l.aktiv ? null : el('span', { class: 'badge', text: 'inaktiv' })
         ]),
-        l.beschreibung ? el('div', { class: 'desc', text: l.beschreibung }) : null,
+        details,
         warn ? el('div', { class: 'warn', text: '⚠ ' + warn }) : null
       ]);
 
@@ -342,6 +475,7 @@
       ]));
       if (conf < 60) box.appendChild(el('div', { class: 'warn small', text: 'Unsicher – würde zusätzlich „Prüfen“ bekommen.' }));
       box.appendChild(el('div', { class: 'muted small', text: r.reason || '' }));
+      box.appendChild(el('div', { class: 'muted small', text: 'KI-gestützt, kann falsch sein.' }));
     }).catch(function (e) {
       box.textContent = '';
       showStatus(e.message, 'error', true);
@@ -358,6 +492,7 @@
     $('btnCancel').addEventListener('click', function () { state.editing = null; showView('list'); });
     $('btnSave').addEventListener('click', saveForm);
     $('btnTest').addEventListener('click', runTest);
+    $('autoToggle').addEventListener('change', toggleAuto);
     $('fBeschreibung').addEventListener('input', updateQuality);
     $('fBeispiele').addEventListener('input', updateQuality);
     $('fName').addEventListener('input', function () {
@@ -365,20 +500,22 @@
       $('renameNote').classList.toggle('hidden', !renamed);
     });
 
+    $('btnSendCode').addEventListener('click', sendCode);
+    $('btnResend').addEventListener('click', sendCode);
+    $('btnVerify').addEventListener('click', verifyCode);
+    $('regCode').addEventListener('keydown', function (e) { if (e.key === 'Enter') verifyCode(); });
+
+    $('btnInfo').addEventListener('click', function () { showView('info'); });
+    $('btnBackFromInfo').addEventListener('click', function () { showView(apiKey() ? 'list' : 'connect'); });
     $('btnSettings').addEventListener('click', function () { showView('settings'); });
-    $('btnCancelSettings').addEventListener('click', function () { showView('list'); });
-    $('btnSaveSettings').addEventListener('click', function () {
-      var url = $('setUrl').value.trim() || DEFAULT_URL;
-      var key = $('setKey').value.trim();
-      if (!key) return showStatus('API-Key fehlt.', 'error');
-      saveSettings(url, key).then(function () {
-        showStatus('Verbindung gespeichert.', 'ok');
-        showView('list');
-        loadLabels();
-      }).catch(function (e) { showStatus('Speichern fehlgeschlagen: ' + e.message, 'error', true); });
+    $('btnBackFromSettings').addEventListener('click', function () { showView('list'); });
+    $('btnLogout').addEventListener('click', logout);
+    $('btnReconnect').addEventListener('click', function () {
+      $('stepVerify').classList.add('hidden');
+      $('stepSend').classList.remove('hidden');
+      showView('connect');
     });
 
-    // Angeheftete Taskpane: Testergebnis zurücksetzen, wenn eine andere Mail geöffnet wird
     if (Office.context.mailbox.addHandlerAsync) {
       Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, function () {
         $('testResult').className = 'hidden';
@@ -386,11 +523,10 @@
     }
 
     if (!apiKey()) {
-      showView('settings');
-      showStatus('Einmalig: n8n-Webhook-URL und API-Key eintragen.', 'info', true);
+      showView('connect');
     } else {
       showView('list');
-      loadLabels();
+      loadAll();
     }
   }
 

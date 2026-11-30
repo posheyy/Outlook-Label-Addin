@@ -11,33 +11,103 @@
   <header>
     <h1>Mail-Labels</h1>
     <div id="mailbox" class="muted"></div>
-    <button id="btnSettings" class="icon" title="Verbindung einstellen" aria-label="Verbindung einstellen">⚙</button>
+    <div class="header-actions">
+      <button id="btnInfo" class="icon" title="Infos" aria-label="Infos">i</button>
+      <button id="btnSettings" class="icon" title="Verbindung" aria-label="Verbindung">⚙</button>
+    </div>
   </header>
 
   <div id="status" class="status hidden" role="status"></div>
 
-  <!-- Verbindung -->
-  <section id="viewSettings" class="hidden">
-    <h2>Verbindung zu n8n</h2>
-    <label>Webhook-URL
-      <input id="setUrl" type="url" placeholder="https://n8n.cpronect.de/webhook/mail-labels">
-    </label>
-    <label>API-Key
-      <input id="setKey" type="password" autocomplete="off" placeholder="Wert aus der n8n-Credential 'Mail-Labels API-Key'">
-    </label>
-    <p class="muted small">Wird nur in deinem Postfach gespeichert (Outlook roaming settings).</p>
-    <div class="row">
-      <button id="btnSaveSettings" class="primary">Speichern</button>
-      <button id="btnCancelSettings">Abbrechen</button>
+  <!-- Verbinden (Registrierung per Code) -->
+  <section id="viewConnect" class="hidden">
+    <h2>Mit Mail-Labels verbinden</h2>
+    <p class="small">Du bekommst einen Bestätigungscode an dein Postfach. Damit ist sichergestellt, dass nur du deine Labels ändern kannst.</p>
+
+    <div id="stepSend">
+      <label>Dein Postfach
+        <input id="regMailbox" type="email" readonly>
+      </label>
+      <div class="row">
+        <button id="btnSendCode" class="primary">Bestätigungscode senden</button>
+      </div>
     </div>
+
+    <div id="stepVerify" class="hidden">
+      <label>Code aus der Mail „Mail-Labels: Dein Bestätigungscode“
+        <input id="regCode" maxlength="7" autocomplete="one-time-code" placeholder="z. B. K7M2QX" class="code">
+      </label>
+      <div class="row">
+        <button id="btnVerify" class="primary">Bestätigen</button>
+        <button id="btnResend">Neuen Code senden</button>
+      </div>
+      <p class="muted small">Der Code ist 15 Minuten gültig.</p>
+    </div>
+
+    <details class="advanced">
+      <summary>Erweitert</summary>
+      <label>Webhook-URL
+        <input id="setUrl" type="url" placeholder="https://n8n.cpronect.de/webhook/mail-labels">
+      </label>
+    </details>
+  </section>
+
+  <!-- Verbindung / Einstellungen -->
+  <section id="viewSettings" class="hidden">
+    <h2>Verbindung</h2>
+    <dl class="kv">
+      <dt>Postfach</dt><dd id="setMailbox">–</dd>
+      <dt>Webhook</dt><dd id="setUrlShow">–</dd>
+      <dt>Status</dt><dd>verbunden mit persönlichem Schlüssel</dd>
+    </dl>
+    <div class="row">
+      <button id="btnReconnect">Neu verbinden</button>
+      <button id="btnLogout" class="danger">Abmelden</button>
+      <button id="btnBackFromSettings">Zurück</button>
+    </div>
+    <p class="muted small">„Neu verbinden“ erzeugt einen neuen Schlüssel, der alte wird ungültig. Deine Labels bleiben erhalten.</p>
+  </section>
+
+  <!-- Infos -->
+  <section id="viewInfo" class="hidden">
+    <h2>So funktioniert Mail-Labels</h2>
+    <ol class="steps">
+      <li>Du legst hier Labels an und beschreibst, welche Mails dazugehören.</li>
+      <li>Ist <b>Auto-Labeling</b> an, prüft ein Workflow alle 2 Minuten deine neuen Mails im Posteingang.</li>
+      <li>Ein KI-Modell (Mistral) wählt anhand von Absender, Betreff und Text <b>genau ein</b> Label aus deiner Liste.</li>
+      <li>Das Label erscheint in Outlook als Kategorie an der Mail.</li>
+    </ol>
+
+    <h3>Immer vorhandene Systemlabels</h3>
+    <dl class="kv">
+      <dt><span class="dot" style="background:#666666"></span> Sonstiges</dt>
+      <dd>Fallback, wenn keines deiner Labels passt.</dd>
+      <dt><span class="dot" style="background:#fff100"></span> Prüfen</dt>
+      <dd>Kommt zusätzlich dazu, wenn das Modell unsicher ist (Sicherheit unter 60 %). Bitte kurz selbst prüfen.</dd>
+      <dt><span class="dot" style="background:#ababab"></span> AI-klassifiziert</dt>
+      <dd>Markiert bereits verarbeitete Mails, damit nichts doppelt läuft. Nicht entfernen.</dd>
+    </dl>
+
+    <h3>Gut zu wissen</h3>
+    <ul class="small">
+      <li>Auto-Labeling gilt nur für Mails, die <b>nach dem Einschalten</b> eingehen.</li>
+      <li>Umbenennen oder Löschen eines Labels ändert keine bereits getaggten Mails.</li>
+      <li>„An dieser Mail testen“ setzt keine Kategorie, es zeigt nur das Ergebnis.</li>
+      <li>Das Ergebnis ist KI-gestützt und kann falsch sein.</li>
+      <li>Verarbeitet werden Absender, Betreff und die ersten 3.000 Zeichen des Mailtexts, ohne Anhänge.</li>
+    </ul>
+    <div class="row"><button id="btnBackFromInfo">Zurück</button></div>
   </section>
 
   <!-- Liste -->
-  <section id="viewList">
-    <div class="hint">
-      <strong>Tipp:</strong> Die Klassifizierung ist nur so gut wie deine Label-Beschreibungen.
-      Beschreibe, <em>was</em> eine Mail zu diesem Label macht, und auch, was <em>nicht</em> dazugehört.
-      Typische Begriffe, Abkürzungen oder Nummernmuster helfen zusätzlich.
+  <section id="viewList" class="hidden">
+    <div class="card auto">
+      <label class="switch">
+        <input id="autoToggle" type="checkbox">
+        <span class="slider" aria-hidden="true"></span>
+        <span class="switch-label">Neue Mails automatisch labeln</span>
+      </label>
+      <div id="autoState" class="muted small"></div>
     </div>
 
     <div class="row between">
@@ -45,7 +115,6 @@
       <button id="btnNew" class="primary">+ Neues Label</button>
     </div>
     <ul id="labelList" class="labels"></ul>
-    <p class="muted small">Immer vorhanden: <b>Sonstiges</b> (Fallback), <b>Prüfen</b> (unsicher, confidence &lt; 0,6) und <b>AI-klassifiziert</b> (Marker).</p>
 
     <div id="testBox" class="card">
       <h2>An dieser Mail testen</h2>
@@ -53,6 +122,11 @@
       <button id="btnTest">Jetzt testen</button>
       <div id="testResult" class="hidden"></div>
     </div>
+
+    <details class="hint bottom">
+      <summary><strong>Tipp:</strong> So werden Labels treffsicher</summary>
+      <p>Die Klassifizierung ist nur so gut wie deine Label-Beschreibungen. Beschreibe, <em>was</em> eine Mail zu diesem Label macht, und auch, was <em>nicht</em> dazugehört. Typische Begriffe, Abkürzungen oder Nummernmuster helfen zusätzlich.</p>
+    </details>
   </section>
 
   <!-- Formular -->
@@ -63,7 +137,7 @@
     </label>
     <p id="renameNote" class="muted small hidden">Hinweis: Bereits getaggte Mails behalten den alten Namen als Kategorie. Neue Mails bekommen den neuen Namen.</p>
 
-    <label>Beschreibung
+    <label>Beschreibung (wird an das KI-Modell übergeben)
       <textarea id="fBeschreibung" rows="5" placeholder="Was gehört dazu? Was gehört NICHT dazu?&#10;z. B.: Ein Kunde meldet eine Rücksendung oder Reklamation. NICHT darunter fällt eine Gutschrift als Rechnungsdokument."></textarea>
     </label>
     <div id="qualityHint" class="quality"></div>
