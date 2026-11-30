@@ -156,12 +156,9 @@
       <textarea id="fBeispiele" rows="3" placeholder="z. B.: Retoure, RMA, Rücksendung, Reklamation, Ware defekt"></textarea>
     </label>
 
-    <div class="row">
-      <label class="grow">Farbe
-        <select id="fFarbe"></select>
-      </label>
-      <span id="colorPreview" class="dot big"></span>
-    </div>
+    <label id="farbeLabel">Farbe <span id="colorName" class="muted"></span></label>
+    <div id="fFarbe" class="swatches" role="radiogroup" aria-labelledby="farbeLabel"></div>
+    <p class="muted small">Nur die 25 Farben, die Outlook für Kategorien kennt.</p>
 
     <label class="check"><input id="fAktiv" type="checkbox" checked> Aktiv (wird bei der Klassifizierung verwendet)</label>
 

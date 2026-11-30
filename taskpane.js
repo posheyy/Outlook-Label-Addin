@@ -172,19 +172,38 @@
       mc.getAsync(function (r) { resolve(r.status === Office.AsyncResultStatus.Succeeded ? r.value : null); });
     });
   }
+  // Legt fehlende Outlook-Kategorien an und korrigiert falsche Farben.
+  // Office.js kann eine Kategorie nicht umfärben: deshalb löschen + neu anlegen.
+  // Mails mit dieser Kategorie behalten sie und zeigen danach die neue Farbe.
+  function masterOp(method, arg) {
+    return new Promise(function (resolve) {
+      Office.context.mailbox.masterCategories[method + 'Async'](arg, function (r) {
+        resolve(r.status === Office.AsyncResultStatus.Succeeded);
+      });
+    });
+  }
   function ensureCategories(items) {
     return getMasterCategories().then(function (existing) {
       if (!existing) return false;
-      var names = existing.map(function (c) { return c.displayName.toLowerCase(); });
-      var missing = items
-        .filter(function (i) { return names.indexOf(i.name.toLowerCase()) === -1; })
-        .map(function (i) { return { displayName: i.name, color: i.farbe }; });
-      if (!missing.length) return true;
-      return new Promise(function (resolve) {
-        Office.context.mailbox.masterCategories.addAsync(missing, function (r) {
-          resolve(r.status === Office.AsyncResultStatus.Succeeded);
-        });
+      var byName = {};
+      existing.forEach(function (c) { byName[c.displayName.toLowerCase()] = c; });
+      var seen = {};
+      var missing = [], wrong = [];
+      items.forEach(function (i) {
+        var key = i.name.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        var c = byName[key];
+        if (!c) missing.push({ displayName: i.name, color: i.farbe });
+        else if (c.color !== i.farbe) wrong.push({ old: c.displayName, displayName: i.name, color: i.farbe });
       });
+      var p = Promise.resolve(true);
+      if (wrong.length) {
+        p = masterOp('remove', wrong.map(function (w) { return w.old; })).then(function () {
+          return masterOp('add', wrong.map(function (w) { return { displayName: w.displayName, color: w.color }; }));
+        });
+      }
+      return p.then(function () { return missing.length ? masterOp('add', missing) : true; });
     });
   }
 
@@ -465,11 +484,24 @@
 
   // ---------- Formular ----------
   function fillColors() {
-    var sel = $('fFarbe');
-    COLORS.forEach(function (c) { sel.appendChild(el('option', { value: c.id, text: c.name })); });
-    sel.addEventListener('change', updateColorPreview);
+    var grid = $('fFarbe');
+    COLORS.forEach(function (c) {
+      var b = el('button', { type: 'button', class: 'swatch', role: 'radio', 'aria-checked': 'false', title: c.name, 'aria-label': c.name, 'data-id': c.id, style: 'background:' + c.hex });
+      b.addEventListener('click', function () { setColor(c.id); });
+      grid.appendChild(b);
+    });
   }
-  function updateColorPreview() { $('colorPreview').style.background = colorHex($('fFarbe').value); }
+  function getColor() { return $('fFarbe').getAttribute('data-value') || 'Preset7'; }
+  function setColor(id) {
+    $('fFarbe').setAttribute('data-value', id);
+    Array.prototype.forEach.call($('fFarbe').querySelectorAll('.swatch'), function (b) {
+      var on = b.getAttribute('data-id') === id;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    var c = COLORS.filter(function (x) { return x.id === id; })[0];
+    $('colorName').textContent = c ? c.name : '';
+  }
 
   function updateQuality() {
     var d = $('fBeschreibung').value.trim();
@@ -498,10 +530,9 @@
     $('fName').value = label ? label.name : '';
     $('fBeschreibung').value = label ? label.beschreibung : '';
     $('fBeispiele').value = label ? label.beispiele : '';
-    $('fFarbe').value = label ? label.farbe : 'Preset7';
+    setColor(label ? label.farbe : 'Preset7');
     $('fAktiv').checked = label ? label.aktiv : true;
     $('renameNote').classList.add('hidden');
-    updateColorPreview();
     updateQuality();
     showView('form');
     $('fName').focus();
@@ -513,7 +544,7 @@
       name: name,
       beschreibung: $('fBeschreibung').value.trim(),
       beispiele: $('fBeispiele').value.trim(),
-      farbe: $('fFarbe').value,
+      farbe: getColor(),
       aktiv: $('fAktiv').checked
     };
     if (!name) return showStatus('Name darf nicht leer sein.', 'error');
