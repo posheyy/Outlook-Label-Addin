@@ -12,6 +12,9 @@
   var API_KEY_HEADER = 'X-Api-Key';
   var SETTINGS_URL = 'mailLabels.url';
   var SETTINGS_KEY = 'mailLabels.apiKey';
+  var SETTINGS_PENDING = 'mailLabels.codeSentAt';   // Zeitpunkt des letzten Code-Versands (überlebt Mailwechsel)
+  var CODE_VALID_MS = 15 * 60 * 1000;
+  var CODE_SUBJECT_RE = /Best(?:ä|ae)tigungscode\s+([A-Z0-9]{6})\b/i;
 
   var COLORS = [
     { id: 'Preset0', name: 'Rot', hex: '#e74856' },
@@ -182,6 +185,7 @@
     if (name === 'connect') {
       $('regMailbox').value = state.mailbox;
       $('setUrl').value = apiUrl();
+      renderConnect(false);
     }
     if (name === 'settings') {
       $('setMailbox').textContent = state.mailbox;
@@ -199,11 +203,13 @@
     p.then(function () {
       return request('register', { mailbox: state.mailbox }, false);
     }).then(function (data) {
-      $('stepSend').classList.add('hidden');
-      $('stepVerify').classList.remove('hidden');
-      $('regCode').value = '';
-      $('regCode').focus();
-      showStatus(data.message || 'Code gesendet. Bitte Posteingang prüfen.', 'ok', true);
+      var o = {};
+      o[SETTINGS_PENDING] = new Date().toISOString();
+      return persist(o).then(function () {
+        $('regCode').value = '';
+        renderConnect(true);
+        showStatus((data.message || 'Code gesendet.') + ' Öffne die Code-Mail und dort wieder Mail-Labels – der Code wird automatisch eingetragen.', 'ok', true);
+      });
     }).catch(function (e) {
       showStatus(e.message, 'error', true);
     }).then(function () {
@@ -219,6 +225,7 @@
     request('verify', { mailbox: state.mailbox, code: code }, false).then(function (data) {
       var o = {};
       o[SETTINGS_KEY] = data.api_key;
+      o[SETTINGS_PENDING] = null;
       return persist(o);
     }).then(function () {
       showStatus('Verbunden. Willkommen!', 'ok');
@@ -229,6 +236,40 @@
     }).catch(function (e) {
       showStatus(e.message, 'error', true);
     }).then(function () { $('btnVerify').disabled = false; });
+  }
+
+  // Code aus dem Betreff der geöffneten Mail lesen ("Mail-Labels: Dein Bestätigungscode K7M2QX")
+  function codeFromOpenMail() {
+    var item = Office.context.mailbox.item;
+    var subj = (item && typeof item.subject === 'string') ? item.subject : '';
+    var m = subj.match(CODE_SUBJECT_RE);
+    return m ? m[1].toUpperCase() : '';
+  }
+
+  function pendingSince() {
+    var t = Date.parse(getSetting(SETTINGS_PENDING) || '');
+    return (isFinite(t) && Date.now() - t < CODE_VALID_MS) ? t : 0;
+  }
+
+  // Entscheidet, ob "Code senden" oder "Code eingeben" angezeigt wird.
+  // Überlebt das Schließen der Seitenleiste beim Mailwechsel.
+  function renderConnect(forceVerify) {
+    var since = pendingSince();
+    var code = codeFromOpenMail();
+    var verify = forceVerify || since > 0 || !!code;
+    $('stepSend').classList.toggle('hidden', verify);
+    $('stepVerify').classList.toggle('hidden', !verify);
+    if (!verify) return;
+    if (code) {
+      $('regCode').value = code;
+      $('codeHint').textContent = 'Code aus dieser Mail übernommen. Jetzt nur noch bestätigen.';
+      $('btnVerify').focus();
+    } else {
+      $('codeHint').textContent = since
+        ? 'Code gesendet um ' + new Date(since).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr. Öffne die Code-Mail und dort Mail-Labels – der Code wird automatisch eingetragen. Oder tippe ihn ab.'
+        : '';
+      $('regCode').focus();
+    }
   }
 
   function logout() {
@@ -511,14 +552,15 @@
     $('btnBackFromSettings').addEventListener('click', function () { showView('list'); });
     $('btnLogout').addEventListener('click', logout);
     $('btnReconnect').addEventListener('click', function () {
-      $('stepVerify').classList.add('hidden');
-      $('stepSend').classList.remove('hidden');
-      showView('connect');
+      var o = {};
+      o[SETTINGS_PENDING] = null;
+      persist(o).then(function () { showView('connect'); });
     });
 
     if (Office.context.mailbox.addHandlerAsync) {
       Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, function () {
         $('testResult').className = 'hidden';
+        if (!apiKey() && !$('viewConnect').classList.contains('hidden')) renderConnect(false);
       });
     }
 
