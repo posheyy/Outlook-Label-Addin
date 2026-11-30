@@ -72,6 +72,19 @@
     return c ? c.hex : '#cccccc';
   }
 
+  // Inline-SVG-Icons (statische Strings, keine Nutzerdaten)
+  var ICONS = {
+    edit: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+  function iconButton(icon, label, cls, onclick) {
+    var b = el('button', { class: 'iconbtn' + (cls ? ' ' + cls : ''), title: label, 'aria-label': label, type: 'button', onclick: onclick });
+    b.innerHTML = ICONS[icon];
+    return b;
+  }
+
   function fmtDate(iso) {
     if (!iso) return '';
     var d = new Date(iso);
@@ -192,6 +205,10 @@
       $('setUrlShow').textContent = apiUrl();
     }
     $('btnSettings').disabled = !apiKey();
+    $('btnInfo').classList.toggle('active', name === 'info');
+    $('btnSettings').classList.toggle('active', name === 'settings');
+    $('btnInfo').setAttribute('aria-pressed', name === 'info' ? 'true' : 'false');
+    $('btnSettings').setAttribute('aria-pressed', name === 'settings' ? 'true' : 'false');
   }
 
   // ---------- Verbinden ----------
@@ -377,10 +394,10 @@
           ])
         ]));
       } else {
-        li.appendChild(el('div', { class: 'actions' }, [
-          el('button', { text: 'Bearbeiten', onclick: function () { openForm(l); } }),
-          el('button', { text: l.aktiv ? 'Deaktivieren' : 'Aktivieren', onclick: function () { toggleActive(l); } }),
-          el('button', { class: 'danger', text: 'Löschen', onclick: function () { state.confirmDeleteId = l.id; renderList(); } })
+        li.querySelector('.head').appendChild(el('span', { class: 'actions inline' }, [
+          iconButton('edit', 'Bearbeiten', '', function () { openForm(l); }),
+          iconButton(l.aktiv ? 'pause' : 'play', l.aktiv ? 'Deaktivieren' : 'Aktivieren', '', function () { toggleActive(l); }),
+          iconButton('trash', 'Löschen', 'danger', function () { state.confirmDeleteId = l.id; renderList(); })
         ]));
       }
       ul.appendChild(li);
@@ -546,9 +563,12 @@
     $('btnVerify').addEventListener('click', verifyCode);
     $('regCode').addEventListener('keydown', function (e) { if (e.key === 'Enter') verifyCode(); });
 
-    $('btnInfo').addEventListener('click', function () { showView('info'); });
+    // i und Zahnrad schalten um: zweiter Klick springt zurück zur Hauptansicht
+    function home() { showView(apiKey() ? 'list' : 'connect'); }
+    function isOpen(v) { return !$('view' + v).classList.contains('hidden'); }
+    $('btnInfo').addEventListener('click', function () { if (isOpen('Info')) home(); else showView('info'); });
     $('btnBackFromInfo').addEventListener('click', function () { showView(apiKey() ? 'list' : 'connect'); });
-    $('btnSettings').addEventListener('click', function () { showView('settings'); });
+    $('btnSettings').addEventListener('click', function () { if (isOpen('Settings')) home(); else showView('settings'); });
     $('btnBackFromSettings').addEventListener('click', function () { showView('list'); });
     $('btnLogout').addEventListener('click', logout);
     $('btnReconnect').addEventListener('click', function () {

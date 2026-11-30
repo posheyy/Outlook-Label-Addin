@@ -159,3 +159,16 @@ details.hint summary::-webkit-details-marker { display: none; }
 details.hint summary::after { content: ' ▸'; }
 details.hint[open] summary::after { content: ' ▾'; }
 details.hint p { margin: 6px 0 0; }
+
+/* ---- Icon-Buttons ---- */
+.labels .actions.inline { display: flex; gap: 2px; margin: 0 0 0 auto; flex: none; }
+.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); }
+.iconbtn:hover { background: var(--bg-soft); color: var(--fg); border-color: var(--border); }
+.iconbtn.danger { color: #b4232f; }
+.iconbtn.danger:hover { background: var(--err-bg); border-color: #e3a1a7; color: var(--err-fg); }
+.iconbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.header-actions button.icon.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.labels .actions .iconbtn { padding: 0; width: 30px; height: 30px; font-size: 0; border-color: transparent; }
+.labels .actions .iconbtn svg { width: 18px; height: 18px; flex: none; }
+.labels .actions .iconbtn:hover { border-color: var(--border); }
+.labels .actions .iconbtn.danger:hover { border-color: #e3a1a7; }
